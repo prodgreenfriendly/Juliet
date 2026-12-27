@@ -1,0 +1,69 @@
+name: Build Juliet
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    name: Windows VST3 (MSVC)
+    runs-on: windows-latest
+    timeout-minutes: 45
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Configurar CMake
+        run: cmake -B build -A x64
+
+      - name: Compilar
+        shell: bash
+        run: |
+          set -o pipefail
+          cmake --build build --config Release --parallel 2>&1 | tee build.log || {
+            # Publica los errores como anotaciones para verlos sin abrir el log entero.
+            grep -E "(error [A-Z]+[0-9]+|fatal error|CMake Error)" build.log | sort -u | head -10 |
+              while IFS= read -r line; do echo "::error::$line"; done
+            exit 1
+          }
+
+      - name: Probar el motor de sonido
+        shell: pwsh
+        run: |
+          $test = Get-ChildItem build -Recurse -Filter JulietTests.exe | Select-Object -First 1
+          & $test.FullName
+          if ($LASTEXITCODE -ne 0) { throw "La prueba del motor ha fallado" }
+
+      - name: Preparar artefacto
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Path dist | Out-Null
+          Copy-Item -Recurse build/Juliet_artefacts/Release/VST3/Juliet.vst3 dist/
+          if (-not (Test-Path dist/Juliet.vst3/Contents/x86_64-win/Juliet.vst3)) { throw "Falta el binario VST3" }
+
+      - name: Validar con pluginval
+        shell: pwsh
+        run: |
+          Invoke-WebRequest https://github.com/Tracktion/pluginval/releases/download/v1.0.4/pluginval_Windows.zip -OutFile pluginval.zip
+          Expand-Archive pluginval.zip -DestinationPath pluginval
+          $plugin = (Resolve-Path dist/Juliet.vst3).Path
+          $p = Start-Process pluginval/pluginval.exe -Wait -PassThru -NoNewWindow `
+               -ArgumentList "--strictness-level", "5", "--validate-in-process", "--validate", "`"$plugin`"" `
+               -RedirectStandardOutput pluginval.log
+          Get-Content pluginval.log
+          if ($p.ExitCode -ne 0) {
+            Select-String -Path pluginval.log -Pattern "FAILED|!!!" | Select-Object -First 8 |
+              ForEach-Object { Write-Output "::error::$($_.Line)" }
+            throw "pluginval ha fallado"
+          }
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: Juliet-VST3-Windows
+          path: dist/
+          if-no-files-found: error
