@@ -2,6 +2,7 @@
 #include <juce_audio_utils/juce_audio_utils.h>
 #include "Synth/Factory.h"
 #include "Synth/SynthEngine.h"
+#include "Synth/Timing.h"
 
 /** Envía un cambio (ChangeBroadcaster) cuando se carga un preset o un estado. */
 class JulietAudioProcessor : public juce::AudioProcessor,
@@ -43,6 +44,11 @@ public:
     juce::String currentCategory() const { return state.state.getProperty ("category", "Keyboards"); }
     juce::String currentPreset() const   { return state.state.getProperty ("preset", "Init"); }
 
+    /** Importa una wavetable .wav (formato de Serum: ciclos de 2048 muestras). */
+    bool importWavetable (int osc, const juce::File& file);
+    /** Avisos de la última importación; vacío si no hay. */
+    juce::String takeImportNotes() { auto n = importNotes; importNotes.clear(); return n; }
+
     // Wavetables editables (osc 0 = A, 1 = B).
     juliet::Wavetable::Frames getFrames (int osc) const;
     void setFrames (int osc, const juliet::Wavetable::Frames& frames);
@@ -51,6 +57,12 @@ private:
     static juce::AudioProcessorValueTreeState::ParameterLayout createLayout();
     void applyState (const juce::ValueTree& tree);
     void restoreFrames();
+    void setValues (const juliet::ParamValues& values);
+    bool loadVital (const juce::File& file);
+
+    juliet::Arpeggiator arp;
+    double currentRate = 44100.0;
+    juce::String importNotes;
 
     juce::AudioProcessorValueTreeState state;
     juce::MidiKeyboardState keyboardState;

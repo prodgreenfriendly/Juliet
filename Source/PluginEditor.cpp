@@ -63,7 +63,7 @@ struct Control : juce::Component
         // Quita el prefijo de sección ("A Level" -> "Level").
         juce::String text (def.name);
         for (const auto* prefix : { "A ", "B ", "Sub ", "Noise ", "Amp ", "Env 2 ", "LFO 1 ", "LFO 2 ",
-                                    "Mod 1 ", "Mod 2 ", "Mod 3 ", "Mod 4 ", "Delay ", "Chorus ", "Reverb " })
+                                    "Mod 1 ", "Mod 2 ", "Mod 3 ", "Mod 4 ", "Arp ", "Delay ", "Chorus ", "Reverb " })
             if (text.startsWith (prefix))
             {
                 text = text.substring ((int) juce::String (prefix).length());
@@ -190,7 +190,7 @@ public:
             addAndMakeVisible (box);
         }
 
-        const juce::StringArray names { "Seno", "Triangulo", "Sierra", "Cuadrada", "Suavizar", "Normalizar" };
+        const juce::StringArray names { "Seno", "Triangulo", "Sierra", "Cuadrada", "Suavizar", "Normalizar", "WAV..." };
 
         for (int i = 0; i < names.size(); ++i)
         {
@@ -206,7 +206,7 @@ public:
         frameBox.setBounds (170, 10, 190, 28);
 
         for (int i = 0; i < buttons.size(); ++i)
-            buttons[i]->setBounds (368 + i * 85, 10, 81, 28);
+            buttons[i]->setBounds (368 + i * 75, 10, 71, 28);
     }
 
     void paint (juce::Graphics& g) override
@@ -251,6 +251,19 @@ private:
 
     void apply (int action)
     {
+        if (action == 6)
+        {
+            chooser = std::make_unique<juce::FileChooser> ("Importar wavetable (WAV de Serum)", juce::File(), "*.wav");
+            chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
+                                  [this, target = osc()] (const juce::FileChooser& fc)
+            {
+                if (fc.getResult().existsAsFile())
+                    processor.importWavetable (target, fc.getResult());
+                repaint();
+            });
+            return;
+        }
+
         auto frames = processor.getFrames (osc());
         auto& data = frames[(size_t) frame()];
         const auto old = data;
@@ -282,6 +295,7 @@ private:
     JulietAudioProcessor& processor;
     juce::ComboBox oscBox, frameBox;
     juce::OwnedArray<juce::TextButton> buttons;
+    std::unique_ptr<juce::FileChooser> chooser;
     int lastPoint = -1;
     float lastValue = 0.0f;
 };
@@ -314,16 +328,19 @@ JulietAudioProcessorEditor::JulietAudioProcessorEditor (JulietAudioProcessor& p)
     mod->add ("MOD 2", { 450, 0, 450, 130 }, { m2_src, m2_dst, m2_amt }, 3);
     mod->add ("MOD 3", { 0, 130, 450, 130 }, { m3_src, m3_dst, m3_amt }, 3);
     mod->add ("MOD 4", { 450, 130, 450, 130 }, { m4_src, m4_dst, m4_amt }, 3);
-    mod->add ("LFO 1", { 0, 260, 450, 150 }, { lfo1_rate, lfo1_shape }, 2);
-    mod->add ("LFO 2", { 450, 260, 450, 150 }, { lfo2_rate, lfo2_shape }, 2);
+    mod->add ("LFO 1", { 0, 260, 450, 150 }, { lfo1_rate, lfo1_sync, lfo1_shape }, 3);
+    mod->add ("LFO 2", { 450, 260, 450, 150 }, { lfo2_rate, lfo2_sync, lfo2_shape }, 3);
 
     auto* fx = pages.add (new Page (p));
     fx->add ("DISTORTION", { 0, 0, 300, 150 }, { dist_amount }, 1);
     fx->add ("CHORUS", { 300, 0, 300, 150 }, { chorus_mix }, 1);
     fx->add ("REVERB", { 600, 0, 300, 150 }, { reverb_size, reverb_mix }, 2);
-    fx->add ("DELAY", { 0, 150, 900, 150 }, { delay_time, delay_fb, delay_mix }, 3);
+    fx->add ("DELAY", { 0, 150, 900, 150 }, { delay_sync, delay_time, delay_fb, delay_mix }, 4);
 
-    const juce::StringArray titles { "SINTE", "FILTRO Y ENV", "MODULACION", "EFECTOS" };
+    auto* arpPage = pages.add (new Page (p));
+    arpPage->add ("ARPEGIADOR (sigue el tempo de FL)", { 0, 0, 900, 160 }, { arp_mode, arp_rate, arp_pattern, arp_oct, arp_gate }, 5);
+
+    const juce::StringArray titles { "SINTE", "FILTRO Y ENV", "MODULACION", "EFECTOS", "ARP" };
 
     for (int i = 0; i < titles.size(); ++i)
         tabs.addTab (titles[i], background, pages[i], false);
@@ -362,6 +379,10 @@ JulietAudioProcessorEditor::~JulietAudioProcessorEditor()
 
 void JulietAudioProcessorEditor::changeListenerCallback (juce::ChangeBroadcaster*)
 {
+    if (const auto notes = processor.takeImportNotes(); notes.isNotEmpty())
+        juce::NativeMessageBox::showAsync (juce::MessageBoxOptions().withTitle ("Juliet").withMessage (notes)
+                                               .withButton ("Vale").withAssociatedComponent (this), nullptr);
+
     categoryBox.setText (processor.currentCategory(), juce::dontSendNotification);
     refreshPresetList();
     repaint();
@@ -395,7 +416,7 @@ void JulietAudioProcessorEditor::chooseFile (bool saving)
     folder.createDirectory();
     chooser = std::make_unique<juce::FileChooser> (saving ? "Guardar preset" : "Cargar preset",
                                                    saving ? folder.getChildFile ("Mi preset.juliet") : folder,
-                                                   "*.juliet");
+                                                   saving ? "*.juliet" : "*.juliet;*.vital");
     const int mode = juce::FileBrowserComponent::canSelectFiles
                         | (saving ? juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::warnAboutOverwriting
                                   : juce::FileBrowserComponent::openMode);

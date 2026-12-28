@@ -16,7 +16,9 @@ Sintetizador wavetable polifónico (VST3, Windows) hecho con JUCE 8, pensado par
 - **Automatización en FL:** clic derecho sobre una perilla abre el menú del host.
 - Doble clic en una perilla la devuelve a su valor inicial.
 
-No importa presets ni wavetables de otros sintetizadores.
+- **Tempo:** los LFO y el delay tienen un selector Sync. El arpegiador (pestaña ARP) sigue el tempo de FL.
+- **Vital:** carga `.vital` con **Cargar**, o cópialos en la carpeta de una categoría. La conversión es aproximada.
+- **Serum:** en WAVETABLE, **WAV...** importa sus wavetables. Los presets de Serum (`.fxp`, `.SerumPreset`) no se pueden cargar.
 
 ## Licencia de JUCE
 

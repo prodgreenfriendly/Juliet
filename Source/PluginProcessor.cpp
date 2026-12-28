@@ -1,5 +1,6 @@
 #include "PluginProcessor.h"
 #include "PluginEditor.h"
+#include "Synth/VitalImport.h"
 
 using namespace juliet;
 
@@ -50,6 +51,8 @@ void JulietAudioProcessor::prepareToPlay (double sampleRate, int samplesPerBlock
 {
     engine.prepare (sampleRate, samplesPerBlock);
     keyboardState.reset();
+    arp.reset();
+    currentRate = sampleRate;
 }
 
 bool JulietAudioProcessor::isBusesLayoutSupported (const BusesLayout& layouts) const
@@ -71,6 +74,19 @@ void JulietAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce:
     for (size_t i = 0; i < values.size(); ++i)
         values[i] = raw[i]->load();
 
+    double bpm = 120.0, ppq = -1.0;
+
+    if (auto* head = getPlayHead())
+        if (const auto info = head->getPosition())
+        {
+            bpm = juce::jlimit (20.0, 999.0, info->getBpm().orFallback (120.0));
+
+            if (info->getIsPlaying())
+                ppq = info->getPpqPosition().orFallback (-1.0);
+        }
+
+    applyTempo (values, bpm);
+    arp.process (midi, buffer.getNumSamples(), values, currentRate, bpm, ppq);
     engine.setParameters (values);
     engine.render (buffer, midi);
 }
@@ -94,7 +110,7 @@ juce::StringArray JulietAudioProcessor::presetNames (const juce::String& categor
             names.add (p.name);
 
     for (const auto& file : presetFolder().getChildFile (category)
-                                          .findChildFiles (juce::File::findFiles, false, "*.juliet"))
+                                          .findChildFiles (juce::File::findFiles, false, "*.juliet;*.vital"))
         names.addIfNotAlreadyThere (file.getFileNameWithoutExtension());
 
     return names;
@@ -102,12 +118,20 @@ juce::StringArray JulietAudioProcessor::presetNames (const juce::String& categor
 
 void JulietAudioProcessor::loadPreset (const juce::String& category, const juce::String& name)
 {
-    const auto file = presetFolder().getChildFile (category).getChildFile (name + ".juliet");
-
-    if (file.existsAsFile())
+    for (const auto* extension : { ".juliet", ".vital" })
     {
-        loadPresetFile (file);
-        return;
+        const auto file = presetFolder().getChildFile (category).getChildFile (name + extension);
+
+        if (file.existsAsFile())
+        {
+            if (loadPresetFile (file))
+            {
+                state.state.setProperty ("category", category, nullptr);
+                sendChangeMessage();
+            }
+
+            return;
+        }
     }
 
     for (const auto& p : factoryPresets)
@@ -117,9 +141,7 @@ void JulietAudioProcessor::loadPreset (const juce::String& category, const juce:
         if (category != p.category || name != p.name || ! parsePreset (p.settings, values))
             continue;
 
-        for (size_t i = 0; i < values.size(); ++i)
-            if (auto* param = state.getParameter (paramDefs[i].id))
-                param->setValueNotifyingHost (param->convertTo0to1 (values[i]));
+        setValues (values);
 
         state.state.setProperty ("category", category, nullptr);
         state.state.setProperty ("preset", name, nullptr);
@@ -131,8 +153,71 @@ void JulietAudioProcessor::loadPreset (const juce::String& category, const juce:
     }
 }
 
+void JulietAudioProcessor::setValues (const ParamValues& values)
+{
+    for (size_t i = 0; i < values.size(); ++i)
+        if (auto* param = state.getParameter (paramDefs[i].id))
+            param->setValueNotifyingHost (param->convertTo0to1 (values[i]));
+}
+
+bool JulietAudioProcessor::loadVital (const juce::File& file)
+{
+    ParamValues values;
+    Wavetable::Frames frames[2];
+    juce::StringArray notes;
+
+    if (file.getSize() > 64 * 1024 * 1024 || ! importVital (file.loadFileAsString(), values, frames, notes))
+        return false;
+
+    setValues (values);
+    state.state.setProperty ("preset", file.getFileNameWithoutExtension(), nullptr);
+    setFrames (0, frames[0]);
+    setFrames (1, frames[1]);
+    importNotes = "Preset de Vital convertido: no sonará igual que en Vital.\n" + notes.joinIntoString ("\n");
+    sendChangeMessage();
+    return true;
+}
+
+bool JulietAudioProcessor::importWavetable (int osc, const juce::File& file)
+{
+    juce::AudioFormatManager formats;
+    formats.registerBasicFormats();
+    const std::unique_ptr<juce::AudioFormatReader> reader (formats.createReaderFor (file));
+
+    if (reader == nullptr || reader->lengthInSamples < 16)
+        return false;
+
+    const int length = (int) juce::jmin ((juce::int64) 256 * 2048, reader->lengthInSamples);
+    juce::AudioBuffer<float> audio (1, length);
+
+    if (! reader->read (&audio, 0, length, 0, true, false))
+        return false;
+
+    const int cycle = length >= 2048 ? 2048 : length;
+    const int count = length / cycle;
+    Wavetable::Frames frames;
+
+    for (int f = 0; f < Wavetable::numFrames; ++f)
+    {
+        const int start = juce::roundToInt (f * (count - 1) / 3.0) * cycle;
+
+        for (int s = 0; s < Wavetable::numPoints; ++s)
+        {
+            const float x = audio.getSample (0, start + s * cycle / Wavetable::numPoints);
+            frames[(size_t) f][(size_t) s] = std::isfinite (x) ? juce::jlimit (-1.0f, 1.0f, x) : 0.0f;
+        }
+    }
+
+    setFrames (osc, frames);
+    sendChangeMessage();
+    return true;
+}
+
 bool JulietAudioProcessor::loadPresetFile (const juce::File& file)
 {
+    if (file.hasFileExtension ("vital"))
+        return loadVital (file);
+
     const auto xml = juce::parseXML (file);
 
     if (xml == nullptr || ! xml->hasTagName (state.state.getType()))

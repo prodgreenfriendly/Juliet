@@ -23,6 +23,9 @@
     X(p##_dst, n " Target", 0, 7, 0, 0, JULIET_DESTS) \
     X(p##_amt, n " Amount", -1, 1, 0, 0, "")
 
+#define JULIET_DIVS "4/1|2/1|1/1|1/2|1/4|1/4 D|1/4 T|1/8|1/8 D|1/8 T|1/16|1/16 T|1/32"
+#define JULIET_SYNC "Off|" JULIET_DIVS
+
 #define JULIET_PARAMS(X) \
     JULIET_OSC(X, osc1, "A", 0.8f, 0.66f) JULIET_OSC(X, osc2, "B", 0.0f, 0.0f) \
     X(sub_wave, "Sub Wave", 0, 2, 0, 0, "Sine|Triangle|Square") \
@@ -49,6 +52,14 @@
     X(delay_mix, "Delay Mix", 0, 1, 0, 0, "") \
     X(reverb_size, "Reverb Size", 0, 1, 0.6f, 0, "") \
     X(reverb_mix, "Reverb Mix", 0, 1, 0, 0, "") \
+    X(lfo1_sync, "LFO 1 Sync", 0, 13, 0, 0, JULIET_SYNC) \
+    X(lfo2_sync, "LFO 2 Sync", 0, 13, 0, 0, JULIET_SYNC) \
+    X(delay_sync, "Delay Sync", 0, 13, 0, 0, JULIET_SYNC) \
+    X(arp_mode, "Arp Mode", 0, 5, 0, 0, "Off|Up|Down|Up Down|Random|As Played") \
+    X(arp_rate, "Arp Rate", 0, 12, 10, 0, JULIET_DIVS) \
+    X(arp_oct, "Arp Octaves", 1, 4, 1, 0, "int") \
+    X(arp_gate, "Arp Gate", 0.05f, 1, 0.6f, 0, "") \
+    X(arp_pattern, "Arp Pattern", 0, 3, 0, 0, "Straight|Gallop|Offbeat|Tresillo") \
     X(master_gain, "Master dB", -48, 6, -6, 0, "")
 
 namespace juliet
