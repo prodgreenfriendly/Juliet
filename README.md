@@ -2,25 +2,21 @@
 
 Sintetizador wavetable polifónico (VST3, Windows) hecho con JUCE 8, pensado para FL Studio 24.
 
-## Descargar el plugin
+## Instalar
 
-1. Pestaña **Actions** → último run en verde de *Build Juliet*.
-2. Descarga el artefacto **Juliet-VST3-Windows** (hay que tener sesión iniciada en GitHub).
-3. Descomprime y copia la carpeta `Juliet.vst3` en `C:\Program Files\Common Files\VST3\`.
-4. En FL Studio: *Options → Manage plugins → Find installed plugins*.
+1. Pestaña **Actions** → último run en verde de *Build Juliet* → artefacto **Juliet-VST3-Windows**.
+2. Cierra FL Studio y copia la carpeta `Juliet.vst3` en `C:\Program Files\Common Files\VST3\`.
+3. En FL Studio: *Options → Manage plugins → Find installed plugins*.
 
-## Compilar en local
+## Uso
 
-    cmake -B build -DCMAKE_BUILD_TYPE=Release
-    cmake --build build --config Release --parallel
+- **Presets:** elige categoría y preset arriba; `<` y `>` pasan al anterior o siguiente. Los tuyos se guardan en `Documentos\Juliet\Presets\<Categoría>\` como `.juliet`.
+- **Wavetable:** dibuja cualquiera de los 4 frames de cada oscilador y recórrelos con Morph.
+- **Modulación:** 4 ranuras. Elige fuente (Env 2, LFO, Velocity, Mod Wheel), destino y cantidad.
+- **Automatización en FL:** clic derecho sobre una perilla abre el menú del host.
+- Doble clic en una perilla la devuelve a su valor inicial.
 
-## Hoja de ruta
-
-- [x] Fase 1: motor de 16 voces, 2 osciladores wavetable, ADSR, CI
-- [ ] Fase 2: filtro multimodo, sub, ruido, unison/detune, pan, FM, 2.ª envolvente, LFOs y matriz
-- [ ] Fase 3: distorsión, chorus, delay, reverb
-- [ ] Fase 4: presets por categorías
-- [ ] Fase 5: interfaz completa
+No importa presets ni wavetables de otros sintetizadores.
 
 ## Licencia de JUCE
 

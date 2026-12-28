@@ -1,10 +1,12 @@
 #pragma once
-
 #include "PluginProcessor.h"
 
-/** Interfaz provisional de la Fase 1: knobs básicos, visor de onda y teclado. */
+class Page;
+class WaveEditor;
+
+/** Barra de presets, pestañas (sintetizador, filtro, modulación, efectos, wavetable) y teclado. */
 class JulietAudioProcessorEditor : public juce::AudioProcessorEditor,
-                                   private juce::Timer
+                                   private juce::ChangeListener
 {
 public:
     explicit JulietAudioProcessorEditor (JulietAudioProcessor&);
@@ -14,22 +16,20 @@ public:
     void resized() override;
 
 private:
-    struct Knob
-    {
-        juce::Slider slider { juce::Slider::RotaryHorizontalVerticalDrag, juce::Slider::TextBoxBelow };
-        juce::Label label;
-        std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> attachment;
-    };
-
-    void timerCallback() override;
-    void addKnob (const juce::String& paramID, const juce::String& text);
-    void drawWaveform (juce::Graphics&, juce::Rectangle<float> area, float position) const;
+    void changeListenerCallback (juce::ChangeBroadcaster*) override;
+    void refreshPresetList();
+    void step (int delta);
+    void chooseFile (bool saving);
 
     JulietAudioProcessor& processor;
     juce::LookAndFeel_V4 lookAndFeel;
-    juce::OwnedArray<Knob> knobs;
+    juce::ComboBox categoryBox, presetBox;
+    juce::TextButton previous { "<" }, next { ">" }, save { "Guardar" }, load { "Cargar" };
+    juce::OwnedArray<Page> pages;
+    std::unique_ptr<WaveEditor> waveEditor;
+    juce::TabbedComponent tabs { juce::TabbedButtonBar::TabsAtTop };
     juce::MidiKeyboardComponent keyboard;
-    float shownPosition1 = -1.0f, shownPosition2 = -1.0f;
+    std::unique_ptr<juce::FileChooser> chooser;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (JulietAudioProcessorEditor)
 };

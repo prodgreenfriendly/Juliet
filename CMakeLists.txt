@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.22)
 
-project(Juliet VERSION 0.1.0 LANGUAGES C CXX)
+project(Juliet VERSION 0.2.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -32,8 +32,6 @@ juce_add_plugin(Juliet
     COPY_PLUGIN_AFTER_BUILD FALSE)
 
 set(JULIET_SYNTH_SOURCES
-    Source/Synth/Wavetable.cpp
-    Source/Synth/Voice.cpp
     Source/Synth/SynthEngine.cpp)
 
 target_sources(Juliet PRIVATE
@@ -50,6 +48,7 @@ target_compile_definitions(Juliet PUBLIC
 target_link_libraries(Juliet
     PRIVATE
         juce::juce_audio_utils
+        juce::juce_dsp
     PUBLIC
         juce::juce_recommended_config_flags
         juce::juce_recommended_lto_flags
@@ -62,6 +61,7 @@ target_compile_definitions(JulietTests PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=
 target_link_libraries(JulietTests
     PRIVATE
         juce::juce_audio_basics
+        juce::juce_dsp
     PUBLIC
         juce::juce_recommended_config_flags
         juce::juce_recommended_warning_flags)

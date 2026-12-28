@@ -1,9 +1,11 @@
 #pragma once
-
 #include <juce_audio_utils/juce_audio_utils.h>
+#include "Synth/Factory.h"
 #include "Synth/SynthEngine.h"
 
-class JulietAudioProcessor : public juce::AudioProcessor
+/** Envía un cambio (ChangeBroadcaster) cuando se carga un preset o un estado. */
+class JulietAudioProcessor : public juce::AudioProcessor,
+                             public juce::ChangeBroadcaster
 {
 public:
     JulietAudioProcessor();
@@ -16,49 +18,46 @@ public:
 
     juce::AudioProcessorEditor* createEditor() override;
     bool hasEditor() const override                     { return true; }
-
     const juce::String getName() const override         { return JucePlugin_Name; }
     bool acceptsMidi() const override                   { return true; }
     bool producesMidi() const override                  { return false; }
     bool isMidiEffect() const override                  { return false; }
     double getTailLengthSeconds() const override        { return 10.0; }
-
     int getNumPrograms() override                       { return 1; }
     int getCurrentProgram() override                    { return 0; }
     void setCurrentProgram (int) override               {}
     const juce::String getProgramName (int) override    { return "Init"; }
     void changeProgramName (int, const juce::String&) override {}
-
     void getStateInformation (juce::MemoryBlock& destData) override;
     void setStateInformation (const void* data, int sizeInBytes) override;
 
-    juce::AudioProcessorValueTreeState& getState() noexcept    { return state; }
-    juce::MidiKeyboardState& getKeyboardState() noexcept       { return keyboardState; }
-    const juliet::Wavetable& getWavetable() const noexcept     { return engine.getWavetable(); }
+    juce::AudioProcessorValueTreeState& getState() noexcept { return state; }
+    juce::MidiKeyboardState& getKeyboardState() noexcept    { return keyboardState; }
+
+    // Presets (solo desde el hilo de mensajes).
+    static juce::File presetFolder();
+    juce::StringArray presetNames (const juce::String& category) const;
+    void loadPreset (const juce::String& category, const juce::String& name);
+    bool loadPresetFile (const juce::File& file);
+    bool savePresetFile (const juce::File& file);
+    juce::String currentCategory() const { return state.state.getProperty ("category", "Keyboards"); }
+    juce::String currentPreset() const   { return state.state.getProperty ("preset", "Init"); }
+
+    // Wavetables editables (osc 0 = A, 1 = B).
+    juliet::Wavetable::Frames getFrames (int osc) const;
+    void setFrames (int osc, const juliet::Wavetable::Frames& frames);
 
 private:
     static juce::AudioProcessorValueTreeState::ParameterLayout createLayout();
-    juliet::SynthParams readParameters() const noexcept;
+    void applyState (const juce::ValueTree& tree);
+    void restoreFrames();
 
     juce::AudioProcessorValueTreeState state;
     juce::MidiKeyboardState keyboardState;
     juliet::SynthEngine engine;
-    juce::SmoothedValue<float> masterGain;
-
-    struct OscPointers
-    {
-        std::atomic<float>* position = nullptr;
-        std::atomic<float>* octave = nullptr;
-        std::atomic<float>* semitone = nullptr;
-        std::atomic<float>* level = nullptr;
-    };
-
-    OscPointers osc1, osc2;
-    std::atomic<float>* attack = nullptr;
-    std::atomic<float>* decay = nullptr;
-    std::atomic<float>* sustain = nullptr;
-    std::atomic<float>* release = nullptr;
-    std::atomic<float>* gainDb = nullptr;
+    juliet::Wavetable::Frames waves[2];
+    juce::CriticalSection waveLock;
+    std::array<std::atomic<float>*, juliet::numParams> raw {};
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (JulietAudioProcessor)
 };

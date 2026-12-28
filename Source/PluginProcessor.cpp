@@ -1,89 +1,60 @@
 #include "PluginProcessor.h"
 #include "PluginEditor.h"
 
+using namespace juliet;
+
+namespace
+{
+const char* const waveProperty[] = { "waveA", "waveB" };
+}
+
 JulietAudioProcessor::JulietAudioProcessor()
     : AudioProcessor (BusesProperties().withOutput ("Output", juce::AudioChannelSet::stereo(), true)),
       state (*this, nullptr, "JulietState", createLayout())
 {
-    auto raw = [this] (const juce::String& id) { return state.getRawParameterValue (id); };
+    for (int i = 0; i < numParams; ++i)
+        raw[(size_t) i] = state.getRawParameterValue (paramDefs[(size_t) i].id);
 
-    osc1 = { raw ("osc1_pos"), raw ("osc1_oct"), raw ("osc1_semi"), raw ("osc1_level") };
-    osc2 = { raw ("osc2_pos"), raw ("osc2_oct"), raw ("osc2_semi"), raw ("osc2_level") };
-    attack = raw ("amp_attack");
-    decay = raw ("amp_decay");
-    sustain = raw ("amp_sustain");
-    release = raw ("amp_release");
-    gainDb = raw ("master_gain");
+    waves[0] = waves[1] = Wavetable::defaultFrames();
 }
 
 juce::AudioProcessorValueTreeState::ParameterLayout JulietAudioProcessor::createLayout()
 {
     juce::AudioProcessorValueTreeState::ParameterLayout layout;
-    const juliet::SynthParams defaults;
 
-    auto addFloat = [&layout] (const juce::String& id, const juce::String& name,
-                               juce::NormalisableRange<float> range, float value)
+    for (const auto& d : paramDefs)
     {
-        layout.add (std::make_unique<juce::AudioParameterFloat> (juce::ParameterID { id, 1 }, name, range, value));
-    };
+        const juce::ParameterID id { d.id, 1 };
+        const juce::String choices (d.choices);
 
-    auto addInt = [&layout] (const juce::String& id, const juce::String& name, int min, int max, int value)
-    {
-        layout.add (std::make_unique<juce::AudioParameterInt> (juce::ParameterID { id, 1 }, name, min, max, value));
-    };
+        if (choices == "int")
+            layout.add (std::make_unique<juce::AudioParameterInt> (id, d.name, (int) d.min, (int) d.max, (int) d.def));
+        else if (choices.isNotEmpty())
+            layout.add (std::make_unique<juce::AudioParameterChoice> (id, d.name,
+                            juce::StringArray::fromTokens (choices, "|", ""), (int) d.def));
+        else
+        {
+            juce::NormalisableRange<float> range (d.min, d.max);
 
-    auto addOsc = [&] (const juce::String& prefix, const juce::String& label, const juliet::OscParams& d)
-    {
-        addFloat (prefix + "_pos", label + " Morph", { 0.0f, 1.0f }, d.position);
-        addInt (prefix + "_oct", label + " Octave", -3, 3, d.octave);
-        addInt (prefix + "_semi", label + " Semitone", -12, 12, d.semitone);
-        addFloat (prefix + "_level", label + " Level", { 0.0f, 1.0f }, d.level);
-    };
+            if (d.mid > 0.0f)
+                range.setSkewForCentre (d.mid);
 
-    addOsc ("osc1", "Osc A", defaults.osc1);
-    addOsc ("osc2", "Osc B", defaults.osc2);
-
-    const juce::NormalisableRange<float> timeRange { 0.001f, 10.0f, 0.0f, 0.3f };
-    addFloat ("amp_attack", "Attack", timeRange, defaults.ampEnv.attack);
-    addFloat ("amp_decay", "Decay", timeRange, defaults.ampEnv.decay);
-    addFloat ("amp_sustain", "Sustain", { 0.0f, 1.0f }, defaults.ampEnv.sustain);
-    addFloat ("amp_release", "Release", timeRange, defaults.ampEnv.release);
-    addFloat ("master_gain", "Master (dB)", { -48.0f, 6.0f, 0.1f }, -6.0f);
+            layout.add (std::make_unique<juce::AudioParameterFloat> (id, d.name, range, d.def));
+        }
+    }
 
     return layout;
 }
 
-juliet::SynthParams JulietAudioProcessor::readParameters() const noexcept
+void JulietAudioProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
 {
-    auto readOsc = [] (const OscPointers& p)
-    {
-        return juliet::OscParams { p.position->load(),
-                                   juce::roundToInt (p.octave->load()),
-                                   juce::roundToInt (p.semitone->load()),
-                                   p.level->load() };
-    };
-
-    juliet::SynthParams params;
-    params.osc1 = readOsc (osc1);
-    params.osc2 = readOsc (osc2);
-    params.ampEnv = { attack->load(), decay->load(), sustain->load(), release->load() };
-    return params;
-}
-
-void JulietAudioProcessor::prepareToPlay (double sampleRate, int)
-{
-    engine.setParameters (readParameters());
-    engine.prepare (sampleRate);
+    engine.prepare (sampleRate, samplesPerBlock);
     keyboardState.reset();
-
-    masterGain.reset (sampleRate, 0.02);
-    masterGain.setCurrentAndTargetValue (juce::Decibels::decibelsToGain (gainDb->load()));
 }
 
 bool JulietAudioProcessor::isBusesLayoutSupported (const BusesLayout& layouts) const
 {
-    const auto output = layouts.getMainOutputChannelSet();
-    return output == juce::AudioChannelSet::mono() || output == juce::AudioChannelSet::stereo();
+    return layouts.getMainOutputChannelSet() == juce::AudioChannelSet::stereo();
 }
 
 void JulietAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midi)
@@ -91,19 +62,146 @@ void JulietAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce:
     juce::ScopedNoDenormals noDenormals;
     buffer.clear();
 
-    const int numSamples = buffer.getNumSamples();
-    keyboardState.processNextMidiBuffer (midi, 0, numSamples, true);
+    if (buffer.getNumChannels() < 2)
+        return;
 
-    engine.setParameters (readParameters());
-    engine.render (buffer, midi, 0, numSamples);
+    keyboardState.processNextMidiBuffer (midi, 0, buffer.getNumSamples(), true);
 
-    masterGain.setTargetValue (juce::Decibels::decibelsToGain (gainDb->load()));
-    masterGain.applyGain (buffer, numSamples);
+    ParamValues values;
+    for (size_t i = 0; i < values.size(); ++i)
+        values[i] = raw[i]->load();
+
+    engine.setParameters (values);
+    engine.render (buffer, midi);
 }
 
 juce::AudioProcessorEditor* JulietAudioProcessor::createEditor()
 {
     return new JulietAudioProcessorEditor (*this);
+}
+
+juce::File JulietAudioProcessor::presetFolder()
+{
+    return juce::File::getSpecialLocation (juce::File::userDocumentsDirectory).getChildFile ("Juliet/Presets");
+}
+
+juce::StringArray JulietAudioProcessor::presetNames (const juce::String& category) const
+{
+    juce::StringArray names;
+
+    for (const auto& p : factoryPresets)
+        if (category == p.category)
+            names.add (p.name);
+
+    for (const auto& file : presetFolder().getChildFile (category)
+                                          .findChildFiles (juce::File::findFiles, false, "*.juliet"))
+        names.addIfNotAlreadyThere (file.getFileNameWithoutExtension());
+
+    return names;
+}
+
+void JulietAudioProcessor::loadPreset (const juce::String& category, const juce::String& name)
+{
+    const auto file = presetFolder().getChildFile (category).getChildFile (name + ".juliet");
+
+    if (file.existsAsFile())
+    {
+        loadPresetFile (file);
+        return;
+    }
+
+    for (const auto& p : factoryPresets)
+    {
+        ParamValues values;
+
+        if (category != p.category || name != p.name || ! parsePreset (p.settings, values))
+            continue;
+
+        for (size_t i = 0; i < values.size(); ++i)
+            if (auto* param = state.getParameter (paramDefs[i].id))
+                param->setValueNotifyingHost (param->convertTo0to1 (values[i]));
+
+        state.state.setProperty ("category", category, nullptr);
+        state.state.setProperty ("preset", name, nullptr);
+        state.state.removeProperty (waveProperty[0], nullptr);
+        state.state.removeProperty (waveProperty[1], nullptr);
+        restoreFrames();
+        sendChangeMessage();
+        return;
+    }
+}
+
+bool JulietAudioProcessor::loadPresetFile (const juce::File& file)
+{
+    const auto xml = juce::parseXML (file);
+
+    if (xml == nullptr || ! xml->hasTagName (state.state.getType()))
+        return false;
+
+    auto tree = juce::ValueTree::fromXml (*xml);
+    tree.setProperty ("preset", file.getFileNameWithoutExtension(), nullptr);
+    applyState (tree);
+    return true;
+}
+
+bool JulietAudioProcessor::savePresetFile (const juce::File& file)
+{
+    const auto folder = file.getParentDirectory();
+
+    if (categories.contains (folder.getFileName()))
+        state.state.setProperty ("category", folder.getFileName(), nullptr);
+
+    state.state.setProperty ("preset", file.getFileNameWithoutExtension(), nullptr);
+    const auto xml = state.copyState().createXml();
+    const bool ok = folder.createDirectory().wasOk() && xml != nullptr && xml->writeTo (file);
+    sendChangeMessage();
+    return ok;
+}
+
+Wavetable::Frames JulietAudioProcessor::getFrames (int osc) const
+{
+    const juce::ScopedLock lock (waveLock);
+    return waves[osc];
+}
+
+void JulietAudioProcessor::setFrames (int osc, const Wavetable::Frames& frames)
+{
+    const juce::ScopedLock lock (waveLock);
+    waves[osc] = frames;
+    engine.setFrames (osc, frames);
+    state.state.setProperty (waveProperty[osc],
+                             juce::MemoryBlock (frames.data(), sizeof (frames)).toBase64Encoding(), nullptr);
+}
+
+void JulietAudioProcessor::restoreFrames()
+{
+    const juce::ScopedLock lock (waveLock);
+
+    for (int osc = 0; osc < 2; ++osc)
+    {
+        auto frames = Wavetable::defaultFrames();
+        juce::MemoryBlock block;
+
+        if (block.fromBase64Encoding (state.state.getProperty (waveProperty[osc]).toString())
+             && block.getSize() == sizeof (frames))
+        {
+            block.copyTo (frames.data(), 0, sizeof (frames));
+
+            for (auto& frame : frames)
+                for (auto& s : frame)
+                    s = std::isfinite (s) ? juce::jlimit (-1.0f, 1.0f, s) : 0.0f;
+        }
+
+        waves[osc] = frames;
+        engine.setFrames (osc, frames);
+    }
+}
+
+void JulietAudioProcessor::applyState (const juce::ValueTree& tree)
+{
+    state.replaceState (tree);
+    restoreFrames();
+    sendChangeMessage();
 }
 
 void JulietAudioProcessor::getStateInformation (juce::MemoryBlock& destData)
@@ -116,7 +214,7 @@ void JulietAudioProcessor::setStateInformation (const void* data, int sizeInByte
 {
     if (auto xml = getXmlFromBinary (data, sizeInBytes))
         if (xml->hasTagName (state.state.getType()))
-            state.replaceState (juce::ValueTree::fromXml (*xml));
+            applyState (juce::ValueTree::fromXml (*xml));
 }
 
 juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter()

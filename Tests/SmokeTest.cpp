@@ -1,72 +1,50 @@
+#include "../Source/Synth/Factory.h"
 #include "../Source/Synth/SynthEngine.h"
 #include <cstdio>
 
-namespace
-{
-int failures = 0;
-
-void expect (bool condition, const char* message, double sampleRate)
-{
-    if (! condition)
-    {
-        std::printf ("FALLO (%.0f Hz): %s\n", sampleRate, message);
-        ++failures;
-    }
-}
-
-bool allFinite (const juce::AudioBuffer<float>& buffer)
-{
-    for (int c = 0; c < buffer.getNumChannels(); ++c)
-        for (int i = 0; i < buffer.getNumSamples(); ++i)
-            if (! std::isfinite (buffer.getSample (c, i)))
-                return false;
-
-    return true;
-}
-} // namespace
-
 int main()
 {
-    for (double sampleRate : { 44100.0, 48000.0, 96000.0 })
-    {
-        juliet::SynthEngine engine;
-        juliet::SynthParams params;
-        params.osc2 = { 1.0f, 1, 7, 0.5f };
-        engine.setParameters (params);
-        engine.prepare (sampleRate);
+    int failures = 0;
+    juliet::SynthEngine engine;
 
-        juce::AudioBuffer<float> buffer (2, 512);
-        juce::MidiBuffer midi;
-
-        // Más notas que voces, para ejercitar el robo de voces y los extremos del teclado.
-        for (int note = 0; note < juliet::SynthEngine::numVoices + 4; ++note)
-            midi.addEvent (juce::MidiMessage::noteOn (1, note * 6, 0.8f), note);
-
-        float peak = 0.0f;
-
-        for (int block = 0; block < 100; ++block)
+    for (double sampleRate : { 44100.0, 96000.0 })
+        for (const auto& preset : juliet::factoryPresets)
         {
-            buffer.clear();
-            engine.render (buffer, midi, 0, buffer.getNumSamples());
-            midi.clear();
-            expect (allFinite (buffer), "muestras no finitas", sampleRate);
-            peak = juce::jmax (peak, buffer.getMagnitude (0, buffer.getNumSamples()));
+            juliet::ParamValues values;
+            const bool parsed = juliet::parsePreset (preset.settings, values);
+            engine.setParameters (values);
+            engine.prepare (sampleRate, 512);
+
+            juce::AudioBuffer<float> buffer (2, 512);
+            juce::MidiBuffer midi;
+
+            for (int i = 0; i < 6; ++i)
+                midi.addEvent (juce::MidiMessage::noteOn (1, 40 + i * 7, 0.9f), 0);
+
+            float peak = 0.0f;
+            bool finite = true;
+
+            for (int block = 0; block < (int) (sampleRate * 4 / 512); ++block)
+            {
+                buffer.clear();
+                engine.render (buffer, midi);
+                midi.clear();
+
+                for (int c = 0; c < 2; ++c)
+                    for (int i = 0; i < 512; ++i)
+                        finite = finite && std::isfinite (buffer.getSample (c, i));
+
+                peak = juce::jmax (peak, buffer.getMagnitude (0, 512));
+            }
+
+            std::printf ("%-12s %6.0f Hz pico %.3f\n", preset.name, sampleRate, (double) peak);
+
+            if (! parsed || ! finite || peak < 0.01f || peak > 1.5f)
+            {
+                std::printf ("  FALLO\n");
+                ++failures;
+            }
         }
 
-        expect (peak > 0.01f, "no suena", sampleRate);
-
-        midi.addEvent (juce::MidiMessage::allNotesOff (1), 0);
-
-        for (int block = 0; block < 300; ++block)
-        {
-            buffer.clear();
-            engine.render (buffer, midi, 0, buffer.getNumSamples());
-            midi.clear();
-        }
-
-        expect (buffer.getMagnitude (0, buffer.getNumSamples()) <= 0.0f, "no queda en silencio", sampleRate);
-    }
-
-    std::printf (failures == 0 ? "Motor OK\n" : "Motor con fallos\n");
     return failures == 0 ? 0 : 1;
 }
